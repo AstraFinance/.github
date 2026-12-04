@@ -5,6 +5,10 @@ can be read and tested without Linear or git.
 
 Tickets in a release stop at Deployed: a person reviews the release in Linear
 and moves it to Released, and Linear's own automation then moves them to Done.
+
+A ticket whose own status says its work is unfinished, or that still has open
+sub-issues, is left out without a flag. A ticket can have several pull requests,
+so a deploy often carries part of a story's work.
 """
 
 from typing import Mapping, Sequence
@@ -21,10 +25,8 @@ HINT_TYPE = f"Add `story` or `bug` if clients should hear about it, or `task` or
 HINT_TYPE_AND_METHOD = (
     f"Add a type (`story`, `bug`, `task` or `tech-debt`) and a Release Method (`immediate` or `gated`), {_RERUN}"
 )
-HINT_NOT_READY = f"If all of its work has merged, move it to Ready for Deployment, {_RERUN}"
 HINT_ADVANCE = "Release it through its planned release."
-HINT_KIDS = "It stays at Deployed until its open sub-issues ship."
-HINT_CANCELED = "Its sub-issues shipped while it is canceled. Reopen it if the work is going ahead."
+HINT_CANCELED = "Work under it shipped while it is canceled. Reopen it if the work is going ahead."
 
 
 def _number(identifier: str) -> int:
@@ -85,7 +87,17 @@ class _Rules:
         return next((r for r in t.completed_releases if r.id not in self.own), None)
 
     def movable(self, t: Ticket) -> bool:
+        """Whether the ticket's own status says its work is finished."""
         return t.state in (self.cfg.state_ready, self.cfg.state_deployed, self.cfg.state_done)
+
+    def canceled(self, t: Ticket) -> bool:
+        return t.state_type in ("canceled", "duplicate")
+
+    def not_movable_reason(self, t: Ticket) -> tuple[str, bool, str]:
+        if self.canceled(t):
+            # Announcing it would tell clients about something that was called off.
+            return f"{t.state}, so not released", True, HINT_CANCELED
+        return f"{t.state}, not finished", False, ""
 
     def label_target(self, t: Ticket) -> str:
         """Where the labels alone would send a shipped ticket that is not released."""
@@ -152,24 +164,25 @@ def build_plan(
             notes.append(Note(t.identifier, f"already in {other.name}", False))
             continue
         if not rules.movable(t):
-            notes.append(Note(t.identifier, f"{t.state}, not {cfg.state_ready}", True, HINT_NOT_READY, t.uuid))
+            notes.append(Note(t.identifier, *rules.not_movable_reason(t), t.uuid))
             continue
 
         kids = open_children(t)
         target = rules.label_target(t)
-        held_by_kids = bool(kids) and target == cfg.state_done
-        if held_by_kids:
+        if kids and target == cfg.state_done:
             target = cfg.state_deployed
 
-        # Reasons that need a person come first, so a flag is never hidden
-        # behind an informational reason such as being a sub-issue.
+        # An unfinished ticket is never flagged: its labels matter only once
+        # its work is finished. After that, reasons that need a person come
+        # first, so a flag is never hidden behind an informational reason such
+        # as being a sub-issue.
         reason: tuple[str, bool, str] | None = None
-        if rules.advance(t):
+        if kids:
+            reason = (f"still has open sub-issues: {', '.join(kids)}", False, "")
+        elif rules.advance(t):
             reason = ("advance-notice-required", True, HINT_ADVANCE)
         elif not rules.has_method(t) and rules.method_required(t):
             reason = rules.missing_method_reason(t)
-        elif held_by_kids:
-            reason = (f"still has open sub-issues: {', '.join(kids)}", True, HINT_KIDS)
         elif rules.missing_type(t):
             reason = ("no type label", True, HINT_TYPE)
         elif t.parent:
@@ -178,8 +191,6 @@ def build_plan(
             reason = ("gated", False, "")
         elif not rules.has_method(t):
             reason = rules.missing_method_reason(t)
-        elif kids:
-            reason = (f"still has open sub-issues: {', '.join(kids)}", False, "")
         elif not rules.typed(t):
             reason = ("not a story or bug", False, "")
 
@@ -202,14 +213,14 @@ def build_plan(
         reason = None
         if other:
             reason = (f"already in {other.name}", False, "")
-        elif p.state_type in ("canceled", "duplicate"):
-            # Work shipped under a story nobody intends to deliver: announcing
-            # it would tell clients about something that was called off.
-            reason = (f"{p.state}, so not released", True, HINT_CANCELED)
+        elif rules.canceled(p):
+            reason = rules.not_movable_reason(p)
         elif p.parent:
             reason = ("is itself a sub-issue", False, "")
         elif kids:
             reason = (f"still has open sub-issues: {', '.join(kids)}", False, "")
+        elif not rules.movable(p):
+            reason = rules.not_movable_reason(p)
         elif rules.advance(p):
             reason = ("advance-notice-required", True, HINT_ADVANCE)
         elif rules.gated(p):
@@ -222,7 +233,11 @@ def build_plan(
             reason = ("not a story or bug", False, "")
 
         if reason:
-            notes.append(Note(pid, *reason, p.uuid))
+            text, attention, hint = reason
+            if p.state == cfg.state_done and attention:
+                # A person already closed it, so its release was handled by hand.
+                attention, hint = False, ""
+            notes.append(Note(pid, text, attention, hint, p.uuid))
             continue
         audience = rules.audience(p)
         releases.setdefault(audience, []).append(p)

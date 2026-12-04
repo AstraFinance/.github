@@ -79,3 +79,40 @@ def test_replay_helios_v1_18_0():
     assert ids(plan.releases["internal"]) == ["ENG-2044"]
     assert _states(plan, "Done") == {"ENG-1686", "ENG-2003"}
     assert _states(plan, "Deployed") == {"ENG-1023", "ENG-2044", "ENG-2103"}
+
+
+def test_replay_delta_1_196_0_flags_only_finished_work():
+    """Given the tickets delta-backend's 1.194.10..1.196.0 run flagged, with statuses and labels as Linear had them,
+    When the plan is built,
+    Then only the three finished tickets missing a type label are flagged; stories still In Review or in Backlog
+        and parents someone already closed are left out without a flag."""
+    shipped = [
+        ticket("ENG-916", "low-risk", "gated", state="Done", state_type="completed", parent="ENG-475"),
+        ticket("ENG-1022", "gated", "payments-core", "low-risk", state="In Review"),
+        ticket("ENG-1152", "gated", "settlement", "payments-core", state="In Review"),
+        ticket("ENG-1230", parent="ENG-1233"),
+        ticket("ENG-2241", "payments-core", "immediate", "low-risk"),
+        ticket("ENG-2305", "dual-sponsor", "low-risk", "immediate", state="Done", state_type="completed",
+               parent="ENG-1669"),
+        ticket("ENG-2556", "low-risk", "security", state="Backlog", state_type="backlog"),
+        ticket("ENG-2584", "immediate", "low-risk"),
+        ticket("ENG-2604", "immediate", "low-risk"),
+    ]
+    parents = {
+        "ENG-475": ticket("ENG-475", state="Done", state_type="completed",
+                          children=(child("ENG-910", "Done", "completed"), child("ENG-916", "Done", "completed"))),
+        "ENG-1233": ticket("ENG-1233", "story", state="In Review",
+                           children=(child("ENG-1230", "Ready for Deployment"), child("ENG-1966", "Done", "completed"))),
+        "ENG-1669": ticket("ENG-1669", "dual-sponsor", state="Done", state_type="completed",
+                           children=(child("ENG-2305", "Done", "completed"), child("ENG-1967", "Duplicate", "duplicate"))),
+    }
+
+    plan = build_plan(shipped, parents, CFG)
+
+    assert plan.releases == {}
+    assert [n.identifier for n in plan.notes if n.attention] == ["ENG-2241", "ENG-2584", "ENG-2604"]
+    quiet = {n.identifier: n.reason for n in plan.notes if not n.attention}
+    assert quiet["ENG-1022"] == quiet["ENG-1152"] == quiet["ENG-1233"] == "In Review, not finished"
+    assert quiet["ENG-2556"] == "Backlog, not finished"
+    assert quiet["ENG-475"] == quiet["ENG-1669"] == "no type or Release Method label"
+    assert moves(plan) == {"ENG-1230": "Done", "ENG-2241": "Done", "ENG-2584": "Done", "ENG-2604": "Done"}
