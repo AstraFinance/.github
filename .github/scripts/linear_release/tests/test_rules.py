@@ -114,14 +114,33 @@ def test_advance_notice_is_deployed_flagged_and_not_released():
     assert note(plan, "ENG-7").attention
 
 
-def test_ticket_not_ready_is_left_alone_and_flagged():
-    """Given a shipped ticket that is still In Review,
+def test_unfinished_ticket_is_left_out_without_a_flag():
+    """Given a shipped story still In Review, as when one of its several pull requests is still open,
     When the plan is built,
-    Then its status is untouched, it is not released, and it is flagged."""
+    Then it is not released, its status is untouched, and nobody is asked to fix it."""
     plan = build_plan([ticket("ENG-8", "immediate", "story", state="In Review")], {}, CFG)
     assert plan.releases == {}
     assert moves(plan) == {}
-    assert brief(note(plan, "ENG-8")) == ("In Review, not Ready for Deployment", True)
+    assert brief(note(plan, "ENG-8")) == ("In Review, not finished", False)
+
+
+def test_unfinished_ticket_is_quiet_even_without_labels():
+    """Given a shipped ticket still in Backlog with no type or Release Method label,
+    When the plan is built,
+    Then it is left out without a flag, since its labels matter only once its work is finished."""
+    plan = build_plan([ticket("ENG-13", "security", state="Backlog", state_type="backlog")], {}, CFG)
+    assert moves(plan) == {}
+    assert brief(note(plan, "ENG-13")) == ("Backlog, not finished", False)
+
+
+def test_canceled_ticket_with_shipped_work_is_flagged():
+    """Given a canceled story whose own commit shipped,
+    When the plan is built,
+    Then it is neither released nor moved, and is flagged so someone reopens it or reverts the work."""
+    plan = build_plan([ticket("ENG-14", "immediate", "story", state="Canceled", state_type="canceled")], {}, CFG)
+    assert plan.releases == {}
+    assert moves(plan) == {}
+    assert brief(note(plan, "ENG-14")) == ("Canceled, so not released", True)
 
 
 def test_attention_notes_carry_a_hint_and_the_ticket_uuid():
@@ -191,7 +210,7 @@ def test_last_sub_issue_releases_its_parent():
     When the plan is built,
     Then the parent story is released and waits at Deployed while the sub-issue is Done."""
     parent = ticket(
-        "ENG-30", "immediate", "story", state="In Progress",
+        "ENG-30", "immediate", "story",
         children=(child("ENG-31", "Ready for Deployment"), child("ENG-32", "Done", "completed")),
     )
     plan = build_plan([ticket("ENG-31", "immediate", parent="ENG-30")], {"ENG-30": parent}, CFG)
@@ -199,12 +218,40 @@ def test_last_sub_issue_releases_its_parent():
     assert moves(plan) == {"ENG-31": "Done", "ENG-30": "Deployed"}
 
 
+def test_unfinished_parent_is_left_out_when_its_last_sub_issue_ships():
+    """Given a story still In Review with no Release Method, whose last open sub-issue ships,
+    When the plan is built,
+    Then the story is not released, not moved, and not flagged, since its own status says it is unfinished."""
+    parent = ticket(
+        "ENG-35", "story", state="In Review",
+        children=(child("ENG-36", "Ready for Deployment"), child("ENG-37", "Done", "completed")),
+    )
+    plan = build_plan([ticket("ENG-36", parent="ENG-35")], {"ENG-35": parent}, CFG)
+    assert plan.releases == {}
+    assert moves(plan) == {"ENG-36": "Done"}
+    assert brief(note(plan, "ENG-35")) == ("In Review, not finished", False)
+
+
+def test_closed_parent_is_never_flagged():
+    """Given a parent someone already moved to Done with no type or Release Method label,
+    When its last open sub-issue ships,
+    Then it is left out without a flag, since a person already closed it."""
+    parent = ticket(
+        "ENG-38", "dual-sponsor", state="Done", state_type="completed",
+        children=(child("ENG-39", "Ready for Deployment"),),
+    )
+    plan = build_plan([ticket("ENG-39", "immediate", parent="ENG-38")], {"ENG-38": parent}, CFG)
+    assert plan.releases == {}
+    assert "ENG-38" not in moves(plan)
+    assert brief(note(plan, "ENG-38")) == ("no type or Release Method label", False)
+
+
 def test_gated_parent_is_not_released_when_complete():
     """Given the last sub-issue of a gated story ships,
     When the plan is built,
     Then the parent waits for its gate and its status is untouched."""
     parent = ticket(
-        "ENG-40", "gated", "story", state="In Progress",
+        "ENG-40", "gated", "story",
         children=(child("ENG-41", "Ready for Deployment"),),
     )
     plan = build_plan([ticket("ENG-41", parent="ENG-40")], {"ENG-40": parent}, CFG)
@@ -216,7 +263,7 @@ def test_gated_parent_is_not_released_when_complete():
 def test_shipped_ticket_with_open_sub_issues_stops_at_deployed():
     """Given an immediate story shipped directly while one of its sub-issues is open,
     When the plan is built,
-    Then it is not released, stops at Deployed, and is flagged."""
+    Then it is not released, stops at Deployed, and nobody is asked to fix it."""
     t = ticket(
         "ENG-50", "immediate", "story",
         children=(child("ENG-51", "In Progress"),),
@@ -224,7 +271,17 @@ def test_shipped_ticket_with_open_sub_issues_stops_at_deployed():
     plan = build_plan([t], {}, CFG)
     assert plan.releases == {}
     assert moves(plan) == {"ENG-50": "Deployed"}
-    assert brief(note(plan, "ENG-50")) == ("still has open sub-issues: ENG-51", True)
+    assert brief(note(plan, "ENG-50")) == ("still has open sub-issues: ENG-51", False)
+
+
+def test_open_sub_issues_hide_missing_labels():
+    """Given a story with no Release Method shipped directly while one of its sub-issues is open,
+    When the plan is built,
+    Then it stops at Deployed and is not flagged yet, since it is unfinished."""
+    t = ticket("ENG-52", "story", children=(child("ENG-53", "In Progress"),))
+    plan = build_plan([t], {}, CFG)
+    assert moves(plan) == {"ENG-52": "Deployed"}
+    assert brief(note(plan, "ENG-52")) == ("still has open sub-issues: ENG-53", False)
 
 
 def test_parent_and_its_last_child_shipped_together_releases_the_parent():
