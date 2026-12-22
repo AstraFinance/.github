@@ -1,14 +1,16 @@
-name: Test linear_release
+name: Test shared scripts
 
 on:
   pull_request:
     paths:
       - ".github/scripts/linear_release/**"
+      - ".github/scripts/blocked_by/**"
       - ".github/workflows/*linear_release*.yaml"
   push:
     branches: [main]
     paths:
       - ".github/scripts/linear_release/**"
+      - ".github/scripts/blocked_by/**"
       - ".github/workflows/*linear_release*.yaml"
 
 permissions:
@@ -30,4 +32,4 @@ jobs:
 
       - name: Run tests
         working-directory: .github/scripts
-        run: python -m pytest linear_release/tests -q
+        run: python -m pytest linear_release/tests blocked_by/tests -q

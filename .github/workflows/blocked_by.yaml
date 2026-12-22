@@ -1,0 +1,43 @@
+name: Blocked by
+
+on:
+  workflow_call:
+    secrets:
+      blocker_read_token:
+        description: Reads pull requests in the other repositories a blocker can live in.
+        required: false
+
+jobs:
+  check:
+    if: >-
+      (github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.issue.labels.*.name, 'blocked')))
+      && (github.event.action != 'closed' || github.event.pull_request.merged)
+      && (!github.event.label || github.event.label.name == 'blocked')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+      statuses: write
+    concurrency:
+      group: blocked-by-${{ github.repository }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Check out the shared scripts
+        uses: actions/checkout@v6
+        with:
+          repository: AstraFinance/.github
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Set the blocked-by status
+        working-directory: .github/scripts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BLOCKER_READ_TOKEN: ${{ secrets.blocker_read_token }}
+          PR_NUMBER: ${{ github.event.action != 'closed' && (github.event.pull_request.number || github.event.issue.number) || '' }}
+        run: python -m blocked_by
