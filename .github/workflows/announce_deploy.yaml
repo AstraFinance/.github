@@ -1,0 +1,61 @@
+name: Announce deploy
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Name shown in the message, such as Security Investigator
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      environment:
+        default: production
+        type: string
+      is_rollback:
+        default: false
+        type: boolean
+      release_url:
+        description: Page the version links to
+        default: ""
+        type: string
+    secrets:
+      SLACK_DEPLOYS_BOT_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post the version to the deploys channel
+        continue-on-error: true
+        env:
+          CHANNEL: ${{ vars.SLACK_DEPLOYS_CHANNEL_ID }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          IS_ROLLBACK: ${{ inputs.is_rollback }}
+          RELEASE_URL: ${{ inputs.release_url }}
+          SERVICE: ${{ inputs.service }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_DEPLOYS_BOT_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          message=$(jq --null-input --compact-output '
+            "\(env.SERVICE) \(env.VERSION)" as $name
+            | (if env.RELEASE_URL == "" then $name else "<\(env.RELEASE_URL)|\($name)>" end) as $link
+            | (if env.IS_ROLLBACK == "true"
+                then "Rolled back \(env.ENVIRONMENT) to"
+                else "Switched versions in \(env.ENVIRONMENT) for"
+              end) as $action
+            | {channel: env.CHANNEL, text: "\($action) *\($link)*", unfurl_links: false}')
+          response=$(curl --silent --show-error --fail --max-time 30 \
+            --header "Authorization: Bearer $SLACK_BOT_TOKEN" \
+            --header "Content-Type: application/json; charset=utf-8" \
+            --data "$message" \
+            https://slack.com/api/chat.postMessage)
+
+          if [ "$(jq .ok <<< "$response")" != true ]; then
+            echo "::warning::$SERVICE $VERSION is in $ENVIRONMENT, but Slack refused the announcement: $(jq --raw-output .error <<< "$response")"
+          fi
