@@ -21,7 +21,7 @@ on:
         default: ""
         type: string
     secrets:
-      SLACK_DEPLOYS_BOT_TOKEN:
+      SLACK_DEPLOYBOT_TOKEN:
         required: false
 
 permissions: {}
@@ -39,7 +39,7 @@ jobs:
           IS_ROLLBACK: ${{ inputs.is_rollback }}
           RELEASE_URL: ${{ inputs.release_url }}
           SERVICE: ${{ inputs.service }}
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_DEPLOYS_BOT_TOKEN }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_DEPLOYBOT_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           message=$(jq --null-input --compact-output '
