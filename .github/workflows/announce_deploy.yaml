@@ -43,19 +43,21 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           message=$(jq --null-input --compact-output '
-            "\(env.SERVICE) \(env.VERSION)" as $name
+            def escape: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            ("\(env.SERVICE) \(env.VERSION)" | escape) as $name
+            | (env.ENVIRONMENT | escape) as $environment
             | (if env.RELEASE_URL == "" then $name else "<\(env.RELEASE_URL)|\($name)>" end) as $link
             | (if env.IS_ROLLBACK == "true"
-                then "Rolled back \(env.ENVIRONMENT) to"
-                else "Switched versions in \(env.ENVIRONMENT) for"
+                then "Rolled back \($environment) to"
+                else "Switched versions in \($environment) for"
               end) as $action
             | {channel: env.CHANNEL, text: "\($action) *\($link)*", unfurl_links: false}')
           response=$(curl --silent --show-error --fail --max-time 30 \
             --header "Authorization: Bearer $SLACK_BOT_TOKEN" \
             --header "Content-Type: application/json; charset=utf-8" \
             --data "$message" \
-            https://slack.com/api/chat.postMessage)
+            https://slack.com/api/chat.postMessage) || response='{"error": "no response from Slack"}'
 
           if [ "$(jq .ok <<< "$response")" != true ]; then
-            echo "::warning::$SERVICE $VERSION is in $ENVIRONMENT, but Slack refused the announcement: $(jq --raw-output .error <<< "$response")"
+            echo "::warning::$SERVICE $VERSION is in $ENVIRONMENT, but the announcement failed: $(jq --raw-output .error <<< "$response")"
           fi
