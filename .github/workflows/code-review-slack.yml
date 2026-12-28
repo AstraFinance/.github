@@ -1,0 +1,58 @@
+name: Code review Slack
+
+on:
+  workflow_call:
+    secrets:
+      SLACK_CODE_REVIEW_BOT_TOKEN:
+        required: true
+
+permissions:
+  pull-requests: write
+
+env:
+  MARKER: code-review-slack-ts
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Find the Slack message
+        id: existing
+        run: |
+          slack_ts=$(gh api --paginate "repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\") | .body | capture(\"$MARKER:(?<ts>[0-9.]+)\").ts" \
+            | head -n 1)
+          echo "ts=$slack_ts" >> "$GITHUB_OUTPUT"
+
+      - name: Post the pull request
+        id: post
+        if: github.event.action != 'closed' && !github.event.pull_request.draft && steps.existing.outputs.ts == ''
+        uses: slackapi/slack-github-action@v2
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_CODE_REVIEW_BOT_TOKEN }}
+          payload: |
+            channel: ${{ vars.SLACK_CODE_REVIEW_CHANNEL_ID }}
+            unfurl_links: false
+            text: ${{ toJSON(format('<{0}|{1}#{2}> {3} by {4}', github.event.pull_request.html_url, github.event.repository.name, github.event.pull_request.number, github.event.pull_request.title, github.event.pull_request.user.login)) }}
+
+      - name: Remember the Slack message
+        if: steps.post.outputs.ts != ''
+        env:
+          SLACK_TS: ${{ steps.post.outputs.ts }}
+        run: gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body "Posted to #code-review. <!-- $MARKER:$SLACK_TS -->"
+
+      - name: React to the close
+        if: github.event.action == 'closed' && steps.existing.outputs.ts != ''
+        uses: slackapi/slack-github-action@v2
+        with:
+          method: reactions.add
+          token: ${{ secrets.SLACK_CODE_REVIEW_BOT_TOKEN }}
+          payload: |
+            channel: ${{ vars.SLACK_CODE_REVIEW_CHANNEL_ID }}
+            timestamp: "${{ steps.existing.outputs.ts }}"
+            name: ${{ github.event.pull_request.merged && 'merged' || 'x' }}

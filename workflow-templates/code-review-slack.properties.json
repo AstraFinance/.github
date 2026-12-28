@@ -1,0 +1,6 @@
+{
+  "name": "Code review Slack",
+  "description": "Post ready-for-review pull requests to #code-review and react when they merge or close.",
+  "iconName": "octicon comment-discussion",
+  "categories": ["Automation"]
+}
