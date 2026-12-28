@@ -1,0 +1,13 @@
+name: Code review Slack
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, closed]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  notify:
+    uses: AstraFinance/.github/.github/workflows/code-review-slack.yml@main
+    secrets: inherit
