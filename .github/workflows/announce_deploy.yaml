@@ -57,7 +57,7 @@ jobs:
             def escape: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             ("\(env.SERVICE) \(env.VERSION)" | escape) as $name
             | (env.ENVIRONMENT | escape) as $environment
-            | (if env.RELEASE_URL == "" then $name else "<\(env.RELEASE_URL)|\($name)>" end) as $link
+            | (if env.RELEASE_URL == "" then $name else "<\(env.RELEASE_URL | escape)|\($name)>" end) as $link
             | (if env.IS_ROLLBACK == "true"
                 then "Rolled back \($environment) to"
                 else "Switched versions in \($environment) for"
